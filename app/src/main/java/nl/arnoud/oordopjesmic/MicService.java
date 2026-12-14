@@ -31,8 +31,9 @@ public class MicService extends Service {
         if (running) return START_NOT_STICKY;
 
         audio = getSystemService(AudioManager.class);
-        audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
 
+        // Bewust geen setMode(): WhatsApp ziet de gespreksstand als een telefoongesprek
+        // en weigert dan spraakberichten op te nemen.
         AudioDeviceInfo headset = findHeadset();
         if (headset == null || !audio.setCommunicationDevice(headset)) {
             status = headset == null
@@ -42,8 +43,8 @@ public class MicService extends Service {
             return START_NOT_STICKY;
         }
 
-        // Android laat de gespreksstand na enkele seconden los als de app
-        // geen gesprekaudio afspeelt, dus spelen we doorlopend stilte af.
+        // Android laat de gekozen headset los als de app geen gesprekaudio
+        // afspeelt, dus spelen we doorlopend stilte af.
         playSilence();
         running = true;
         status = "Aan via " + headset.getProductName() + ". Neem nu op in WhatsApp.";
@@ -103,7 +104,6 @@ public class MicService extends Service {
         if (silence != null) silence.release();
         if (audio != null) {
             audio.clearCommunicationDevice();
-            audio.setMode(AudioManager.MODE_NORMAL);
         }
         if (running) status = "Uit.";
         running = false;
