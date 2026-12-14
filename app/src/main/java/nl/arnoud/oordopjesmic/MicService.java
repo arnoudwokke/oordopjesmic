@@ -17,9 +17,13 @@ import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.service.quicksettings.TileService;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class MicService extends Service {
     static final String MANUAL_ON = "manual_on";
@@ -33,6 +37,8 @@ public class MicService extends Service {
     static volatile boolean active = false;  // headset is nu gekozen
     static volatile String status = "Verbind je oordopjes en kies een stand.";
 
+    static volatile String lastRecording = "Nog geen opname gezien.";
+
     private static final int RATE = 16000;
     private static final long OFF_DELAY_MS = 2000;
 
@@ -40,6 +46,7 @@ public class MicService extends Service {
     private AudioManager audio;
     private AudioTrack silence;
     private boolean recording = false;
+    private PowerManager.WakeLock screen;
 
     private final Runnable stopRecording = () -> {
         recording = false;
@@ -55,6 +62,10 @@ public class MicService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         audio = getSystemService(AudioManager.class);
+        // Verouderd, maar de enige manier om zonder eigen venster het scherm aan te houden
+        screen = getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "vmmic:opname");
+        screen.setReferenceCounted(false);
         audio.registerAudioRecordingCallback(callback, handler);
     }
 
@@ -62,7 +73,10 @@ public class MicService extends Service {
         startForeground(1, notification());
         String action = intent == null ? STOP : String.valueOf(intent.getAction());
         switch (action) {
-            case MANUAL_ON: manual = true; break;
+            case MANUAL_ON:
+                manual = true;
+                onRecordings(audio.getActiveRecordingConfigurations());
+                break;
             case MANUAL_OFF: manual = false; break;
             case AUTO_ON:
                 auto = true;
@@ -78,19 +92,18 @@ public class MicService extends Service {
 
     /** Android vertelt niet welke app opneemt, alleen dat er wordt opgenomen. */
     private void onRecordings(List<AudioRecordingConfiguration> configs) {
-        if (!auto) return;
         boolean found = false;
-        // Tijdens (WhatsApp-)gesprekken blijven we eraf
-        if (audio.getMode() == AudioManager.MODE_NORMAL) {
-            for (AudioRecordingConfiguration c : configs) {
-                int source = c.getClientAudioSource();
-                // Overige bronnen (o.a. "Hey Google" en video) negeren
-                if (source == MediaRecorder.AudioSource.DEFAULT
-                        || source == MediaRecorder.AudioSource.MIC
-                        || source == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
-                    found = true;
-                }
-            }
+        for (AudioRecordingConfiguration c : configs) {
+            int source = c.getClientAudioSource();
+            int mode = audio.getMode();
+            AudioDeviceInfo mic = c.getAudioDevice();
+            lastRecording = "Laatste opname om " + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date())
+                    + ": bron " + source + ", stand " + mode + ", mic "
+                    + (mic == null ? "onbekend"
+                    : mic.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC ? "telefoon"
+                    : mic.getProductName() + " (type " + mic.getType() + ")");
+            // 1999 is de altijd luisterende "Hey Google"; tijdens gesprekken blijven we eraf
+            if (source != 1999 && mode == AudioManager.MODE_NORMAL) found = true;
         }
         handler.removeCallbacks(stopRecording);
         if (found) {
@@ -106,6 +119,10 @@ public class MicService extends Service {
         boolean want = manual || (auto && recording);
         if (want && !active) enable();
         else if (!want && active) disable();
+
+        // Scherm niet laten uitvallen tijdens een opname (max. 15 minuten)
+        if (recording && (manual || auto)) screen.acquire(15 * 60 * 1000L);
+        else if (screen.isHeld()) screen.release();
 
         if (!manual && !auto) {
             if (!status.startsWith("Geen") && !status.startsWith("Android")) status = "Uit.";
@@ -195,6 +212,7 @@ public class MicService extends Service {
         handler.removeCallbacks(stopRecording);
         audio.unregisterAudioRecordingCallback(callback);
         if (active) disable();
+        if (screen.isHeld()) screen.release();
         manual = false;
         auto = false;
         TileService.requestListeningState(this, new ComponentName(this, MicTile.class));

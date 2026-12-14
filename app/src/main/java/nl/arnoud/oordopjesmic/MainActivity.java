@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             button.setText(MicService.manual ? "Handmatig UIT" : "Handmatig AAN");
             autoButton.setText(MicService.auto ? "Automatisch UIT" : "Automatisch AAN");
-            status.setText(MicService.status);
+            status.setText(MicService.status + "\n\n" + MicService.lastRecording);
             handler.postDelayed(this, 500);
         }
     };
